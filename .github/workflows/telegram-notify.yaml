@@ -1,0 +1,58 @@
+name: Telegram Notification
+
+on:
+  workflow_run:
+    workflows: ["*"]
+    types:
+      - completed
+
+jobs:
+  notify:
+    name: Notify Telegram
+    runs-on: ubuntu-latest
+    if: github.event.workflow_run.name != 'Telegram Notification' && github.event.workflow_run.name != 'Renovate Telegram Notification'
+    steps:
+      - name: Send notification to Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          REPO_NAME: ${{ github.repository }}
+          ACTOR: ${{ github.event.workflow_run.actor.login }}
+        run: |
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+            echo "TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is not configured in repository secrets."
+            exit 1
+          fi
+
+          escape_html() {
+            printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'
+          }
+
+          case "$CONCLUSION" in
+            success)   ICON="✅" ;;
+            failure)   ICON="❌" ;;
+            cancelled) ICON="🚫" ;;
+            skipped)   ICON="⏭️" ;;
+            *)         ICON="ℹ️" ;;
+          esac
+
+          WF_ESC=$(escape_html "$WORKFLOW_NAME")
+          CONC_ESC=$(escape_html "$CONCLUSION")
+          REPO_ESC=$(escape_html "$REPO_NAME")
+          BRANCH_ESC=$(escape_html "$BRANCH")
+          ACTOR_ESC=$(escape_html "$ACTOR")
+
+          TEXT=$(printf '%s\n\n<b>Repository:</b> <code>%s</code>\n<b>Branch:</b> <code>%s</code>\n<b>Actor:</b> <code>%s</code>\n\n<a href="%s">Open Workflow Run</a>' \
+            "${ICON} <b>${WF_ESC} #${RUN_NUMBER}</b> — <code>${CONC_ESC}</code>" \
+            "${REPO_ESC}" "${BRANCH_ESC}" "${ACTOR_ESC}" "${RUN_URL}")
+
+          curl -s --fail-with-body -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            -d "chat_id=${TELEGRAM_CHAT_ID}" \
+            -d "parse_mode=HTML" \
+            -d "disable_web_page_preview=true" \
+            --data-urlencode "text=${TEXT}"
