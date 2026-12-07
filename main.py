@@ -2,11 +2,14 @@ import asyncio
 import html
 import logging
 import os
+import socket
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import aiosqlite
 import dateparser
 from aiogram import Bot, Dispatcher, F
+from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.filters import CommandStart, StateFilter
 from aiogram.filters.callback_data import CallbackData
 from aiogram.fsm.context import FSMContext
@@ -38,7 +41,24 @@ TODOIST_API_TOKENS = [t.strip() for t in tokens_env.split(",") if t.strip()]
 if not all([TELEGRAM_BOT_TOKEN, TODOIST_API_TOKENS, USER_TELEGRAM_ID]):
     raise ValueError("Missing required environment variables (Tokens or User ID).")
 
-bot = Bot(token=TELEGRAM_BOT_TOKEN)
+class HealthyAiohttpSession(AiohttpSession):
+    def __init__(self, heartbeat_path: Path = Path("/tmp/healthy"), **kwargs):
+        super().__init__(**kwargs)
+        self._heartbeat_path = heartbeat_path
+        # Disable keep-alive reuse and IPv6 so long-polling does not hang on stale connections.
+        self._connector_init["force_close"] = True
+        self._connector_init["family"] = socket.AF_INET
+
+    async def make_request(self, bot, method, timeout=None):
+        result = await super().make_request(bot, method, timeout=timeout)
+        self._heartbeat_path.touch()
+        return result
+
+
+bot = Bot(
+    token=TELEGRAM_BOT_TOKEN,
+    session=HealthyAiohttpSession(timeout=20.0),
+)
 dp = Dispatcher()
 clients = [TodoistAPIAsync(token) for token in TODOIST_API_TOKENS]
 scheduler = AsyncIOScheduler()
